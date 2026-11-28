@@ -21,8 +21,10 @@ jobs:
           fi
           JAVA_DIR=$(dirname $(dirname $(readlink -f $(which java))))
           SDK_DIR=${ANDROID_HOME:-/usr/lib/android-sdk}
-          keytool -keyalg RSA -genkeypair -alias androiddebugkey -keypass android -keystore /root/debug.keystore \
-            -storepass android -dname "CN=Android Debug,O=Android,C=US" -validity 9999 -deststoretype pkcs12
+          if [ ! -f /root/debug.keystore ]; then
+            keytool -keyalg RSA -genkeypair -alias androiddebugkey -keypass android -keystore /root/debug.keystore \
+              -storepass android -dname "CN=Android Debug,O=Android,C=US" -validity 9999 -deststoretype pkcs12
+          fi
           for f in editor_settings-4.tres editor_settings-4.3.tres; do
           cat > ~/.config/godot/$f <<EOS
           [gd_resource type="EditorSettings" format=3]
