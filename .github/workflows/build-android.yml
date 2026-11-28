@@ -1,0 +1,49 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+jobs:
+  export-android:
+    runs-on: ubuntu-latest
+    container:
+      image: barichello/godot-ci:4.3
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Siapkan export template + Android SDK
+        run: |
+          mkdir -p ~/.local/share/godot/export_templates ~/.config/godot build/android
+          if [ -d /root/.local/share/godot/export_templates/${GODOT_VERSION}.stable ]; then
+            cp -r /root/.local/share/godot/export_templates/${GODOT_VERSION}.stable ~/.local/share/godot/export_templates/ || true
+          fi
+          JAVA_DIR=$(dirname $(dirname $(readlink -f $(which java))))
+          SDK_DIR=${ANDROID_HOME:-/usr/lib/android-sdk}
+          keytool -keyalg RSA -genkeypair -alias androiddebugkey -keypass android -keystore /root/debug.keystore \
+            -storepass android -dname "CN=Android Debug,O=Android,C=US" -validity 9999 -deststoretype pkcs12
+          for f in editor_settings-4.tres editor_settings-4.3.tres; do
+          cat > ~/.config/godot/$f <<EOS
+          [gd_resource type="EditorSettings" format=3]
+
+          [resource]
+          export/android/java_sdk_path = "$JAVA_DIR"
+          export/android/android_sdk_path = "$SDK_DIR"
+          export/android/debug_keystore = "/root/debug.keystore"
+          export/android/debug_keystore_user = "androiddebugkey"
+          export/android/debug_keystore_pass = "android"
+          EOS
+          done
+
+      - name: Import project
+        run: godot --headless --verbose --import || true
+
+      - name: Export APK (debug)
+        run: godot --headless --verbose --export-debug "Android" build/android/OjolOnline-beta.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OjolOnline-beta-apk
+          path: build/android/OjolOnline-beta.apk
+          
