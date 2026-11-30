@@ -26,20 +26,33 @@ func _env() -> void:
 	var we := WorldEnvironment.new()
 	var env := Environment.new()
 	env.background_mode = Environment.BG_COLOR
-	env.background_color = Color("16263f")
+	env.background_color = Color("0b1226")
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.75, 0.8, 0.9)
-	env.ambient_light_energy = 0.8
+	env.ambient_light_color = Color(0.55, 0.62, 0.85)
+	env.ambient_light_energy = 0.75
+	env.fog_enabled = true
+	env.fog_light_color = Color("0b1226")
+	env.fog_density = 0.03
+	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	we.environment = env
 	add_child(we)
 	var l := DirectionalLight3D.new()
-	l.rotation_degrees = Vector3(-40, -30, 0)
+	l.rotation_degrees = Vector3(-38, -28, 0)
+	l.light_color = Color("fff1dc")
+	l.light_energy = 1.1
 	l.shadow_enabled = int(Global.settings.quality) >= 1
 	add_child(l)
+	var rim := OmniLight3D.new()
+	rim.position = Vector3(-2.5, 2.5, -2.5)
+	rim.light_color = Color("00d68f")
+	rim.light_energy = 1.6
+	rim.omni_range = 9.0
+	add_child(rim)
 	var cam := Camera3D.new()
-	cam.position = Vector3(0, 1.3, 5.0)
+	cam.position = Vector3(0, 1.35, 5.2)
+	cam.fov = 52
 	add_child(cam)
-	cam.look_at(Vector3(0.6, 0.95, 0))
+	cam.look_at(Vector3(0.7, 0.95, 0))
 	pivot = Node3D.new()
 	pivot.position = Vector3(1.3, 0, 0)
 	add_child(pivot)
@@ -50,24 +63,79 @@ func _env() -> void:
 	cm.height = 0.2
 	disc.mesh = cm
 	var m := StandardMaterial3D.new()
-	m.albedo_color = Color("233b5c")
+	m.albedo_color = Color("1a2a47")
+	m.metallic = 0.5
+	m.roughness = 0.25
 	disc.material_override = m
 	disc.position.y = -0.1
 	pivot.add_child(disc)
+	var ring := MeshInstance3D.new()
+	var tm := TorusMesh.new()
+	tm.inner_radius = 2.45
+	tm.outer_radius = 2.6
+	tm.rings = 48
+	tm.ring_segments = 6
+	ring.mesh = tm
+	var rm := StandardMaterial3D.new()
+	rm.albedo_color = Color("00a870")
+	rm.emission_enabled = true
+	rm.emission = Color("00a870")
+	rm.emission_energy_multiplier = 1.1
+	ring.material_override = rm
+	ring.position.y = 0.02
+	pivot.add_child(ring)
+	if int(Global.settings.quality) >= 1:
+		var sp := CPUParticles3D.new()
+		var sm := SphereMesh.new()
+		sm.radius = 0.025
+		sm.height = 0.05
+		sm.radial_segments = 6
+		sm.rings = 3
+		sp.mesh = sm
+		var pm := StandardMaterial3D.new()
+		pm.albedo_color = Color("9dffd9")
+		pm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		sp.material_override = pm
+		sp.amount = 40
+		sp.lifetime = 4.0
+		sp.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+		sp.emission_sphere_radius = 2.4
+		sp.direction = Vector3.UP
+		sp.spread = 10.0
+		sp.initial_velocity_min = 0.2
+		sp.initial_velocity_max = 0.5
+		sp.gravity = Vector3.ZERO
+		sp.position.y = 0.1
+		add_child(sp)
+		sp.position = pivot.position + Vector3(0, 0.1, 0)
 
 func _model() -> void:
 	if char_node: char_node.queue_free()
 	if bike_node: bike_node.queue_free()
 	char_node = CharacterBuilder.build(int(a.char))
-	char_node.position = Vector3(-0.9, 0, 0)
+	char_node.position = Vector3(-0.9, 0, 0.2)
 	pivot.add_child(char_node)
 	bike_node = CharacterBuilder.build_bike(Color(str(a.bike_color)))
-	bike_node.position = Vector3(0.9, 0, 0)
+	bike_node.position = Vector3(0.95, 0, 0)
 	bike_node.rotation_degrees.y = 90
 	pivot.add_child(bike_node)
+	(bike_node.get_meta("headlight") as SpotLight3D).visible = false
+	t_anim = 0.0
+
+var t_anim := 0.0
 
 func _process(delta: float) -> void:
-	if pivot: pivot.rotation.y += delta * 0.35
+	if pivot: pivot.rotation.y += delta * 0.32
+	t_anim += delta
+	if char_node:
+		CharacterBuilder.pose(char_node, false, 0.0, t_anim)
+		CharacterBuilder.wave(char_node, t_anim) if fmod(t_anim, 8.0) < 2.0 else null
+		if fmod(t_anim, 8.0) >= 2.0:
+			var ar: Node3D = char_node.get_meta("arm_r")
+			ar.rotation.z = 0.0
+			(char_node.get_meta("elbow_r") as Node3D).rotation.z = 0.0
+
+var hot_btns := {}
 
 func _ui() -> void:
 	ui = CanvasLayer.new()
@@ -76,44 +144,80 @@ func _ui() -> void:
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	ui.add_child(root)
+	# kartu profil
+	var pc := PanelContainer.new()
+	pc.add_theme_stylebox_override("panel", Global.glass(Color(0.05, 0.07, 0.12, 0.8), 22))
+	root.add_child(pc)
+	Global.place(pc, "tl", 320, 80, 20, 16)
+	var hb := HBoxContainer.new()
+	hb.add_theme_constant_override("separation", 12)
+	pc.add_child(hb)
+	var av := AppIcon.new("avatar")
+	av.c1 = Global.ACCENT
+	av.c2 = Color("06281c")
+	av.text = str(a.driver)
+	av.custom_minimum_size = Vector2(52, 52)
+	hb.add_child(av)
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", -2)
+	hb.add_child(vb)
+	var nl := Label.new()
+	nl.text = str(a.driver)
+	nl.add_theme_font_size_override("font_size", 20)
+	nl.add_theme_font_override("font", Global.font_bold)
+	vb.add_child(nl)
 	info_lbl = Label.new()
-	info_lbl.add_theme_font_size_override("font_size", 28)
-	info_lbl.add_theme_stylebox_override("normal", Global.panel_box(Color(0, 0, 0, 0.5), 14))
-	info_lbl.position = Vector2(20, 16)
-	root.add_child(info_lbl)
+	info_lbl.add_theme_font_size_override("font_size", 17)
+	info_lbl.add_theme_color_override("font_color", Global.ACCENT)
+	vb.add_child(info_lbl)
 	_refresh_info()
+	var ver := Label.new()
+	ver.text = "Ojol Online  ·  Beta " + Global.VERSION
+	ver.add_theme_font_size_override("font_size", 14)
+	ver.modulate = Color(1, 1, 1, 0.55)
+	root.add_child(ver)
+	Global.place(ver, "tr", 300, 24, 24, 22)
+	ver.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	# hotbar
+	var dock := PanelContainer.new()
+	dock.add_theme_stylebox_override("panel", Global.glass(Color(0.05, 0.07, 0.12, 0.82), 30))
+	root.add_child(dock)
+	Global.place(dock, "bl", 640, 92, 20, 18)
 	var hot := HBoxContainer.new()
-	hot.add_theme_constant_override("separation", 10)
+	hot.add_theme_constant_override("separation", 8)
+	dock.add_child(hot)
 	for n in ["Karakter", "Event", "Vault", "Settings"]:
-		var b := Global.make_btn(n, func(): _open_tab(n), 70, Color("22344f"), 24)
-		b.custom_minimum_size.x = 170
+		var b := Global.make_btn(n, func(): _open_tab(n), 58, Color("1b2740"), 19)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		hot.add_child(b)
-	root.add_child(hot)
-	hot.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT, Control.PRESET_MODE_MINSIZE, 20)
-	# tombol mulai (pojok kanan bawah)
-	var start := Global.make_btn("MULAI", _start, 96, Color("1fa34a"), 40)
-	start.custom_minimum_size.x = 320
+		hot_btns[n] = b
+	# tombol mulai (kanan bawah)
+	var start := Global.make_btn("MULAI  ▶", _start, 92, Global.ACCENT, 34)
 	root.add_child(start)
-	start.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT, Control.PRESET_MODE_MINSIZE, 20)
+	Global.place(start, "br", 320, 92, 20, 18)
+	var tw := create_tween().set_loops()
+	tw.tween_property(start, "modulate", Color(1.15, 1.15, 1.15), 0.9).set_trans(Tween.TRANS_SINE)
+	tw.tween_property(start, "modulate", Color.WHITE, 0.9).set_trans(Tween.TRANS_SINE)
 	# panel tab
 	holder = PanelContainer.new()
-	holder.add_theme_stylebox_override("panel", Global.panel_box(Color(0.07, 0.1, 0.15, 0.94), 20))
-	holder.custom_minimum_size = Vector2(560, 0)
+	holder.add_theme_stylebox_override("panel", Global.glass(Color(0.06, 0.08, 0.14, 0.95), 26))
 	holder.visible = false
 	root.add_child(holder)
-	holder.position = Vector2(20, 90)
+	Global.place(holder, "tl", 580, 470, 20, 108)
 	var sc := ScrollContainer.new()
-	sc.custom_minimum_size = Vector2(540, 420)
+	sc.custom_minimum_size = Vector2(540, 430)
 	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	holder.add_child(sc)
 	holder_box = VBoxContainer.new()
 	holder_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	holder_box.add_theme_constant_override("separation", 10)
 	sc.add_child(holder_box)
+	Global.pop_in(pc, 0.05, Vector2(-40, 0))
+	Global.pop_in(dock, 0.15, Vector2(0, 50))
+	Global.pop_in(start, 0.25, Vector2(60, 0))
 
 func _refresh_info() -> void:
-	info_lbl.text = "  %s   |   %s  " % [a.driver, Global.rupiah(int(a.money))]
+	info_lbl.text = Global.rupiah(int(a.money))
 
 func _clear() -> void:
 	for c in holder_box.get_children():
@@ -123,8 +227,9 @@ func _clear() -> void:
 func _title(t: String) -> void:
 	var l := Label.new()
 	l.text = t
-	l.add_theme_font_size_override("font_size", 34)
-	l.add_theme_color_override("font_color", Color("5ee08a"))
+	l.add_theme_font_size_override("font_size", 30)
+	l.add_theme_font_override("font", Global.font_bold)
+	l.add_theme_color_override("font_color", Global.ACCENT)
 	holder_box.add_child(l)
 
 func _text(t: String, sz: int = 22) -> Label:
@@ -141,6 +246,7 @@ func _open_tab(n: String) -> void:
 		return
 	tab = n
 	holder.visible = true
+	Global.pop_in(holder, 0.0, Vector2(-30, 0))
 	_clear()
 	match n:
 		"Karakter": _tab_char()
@@ -163,7 +269,7 @@ func _tab_char() -> void:
 	holder_box.add_child(g)
 	for i in Global.CHARACTERS.size():
 		var b := Global.make_btn(Global.CHARACTERS[i].name, func(): _pick_char(i), 64,
-			Color("1fa34a") if i == int(a.char) else Color("2a3b55"), 22)
+			Global.ACCENT if i == int(a.char) else Color("1b2740"), 20)
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		g.add_child(b)
 	_text("Warna motor", 24)
@@ -246,4 +352,3 @@ func _slider(label: String, key: String, mn: float, mx: float, step: float) -> v
 func _start() -> void:
 	Global.save_all()
 	get_tree().change_scene_to_file("res://scenes/World.tscn")
-  

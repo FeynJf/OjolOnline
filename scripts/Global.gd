@@ -30,11 +30,15 @@ var settings: Dictionary = {
 	"btn_scale": 1.0, "left_handed": false, "show_fps": false, "layout": {},
 }
 var layer: CanvasLayer
+var font_bold: Font
+const ACCENT := Color("00d68f")
+const BG_DARK := Color("0b1020")
 
 func _ready() -> void:
 	layer = CanvasLayer.new()
 	layer.layer = 100
 	add_child(layer)
+	font_bold = load("res://fonts/Poppins-SemiBold.ttf")
 	load_all()
 	apply_settings.call_deferred()
 
@@ -122,21 +126,69 @@ func panel_box(c: Color, r: int = 16) -> StyleBoxFlat:
 	s.bg_color = c
 	s.set_corner_radius_all(r)
 	s.set_content_margin_all(12)
+	s.border_color = Color(1, 1, 1, 0.10)
+	s.set_border_width_all(1)
+	s.shadow_color = Color(0, 0, 0, 0.35)
+	s.shadow_size = 6
+	s.shadow_offset = Vector2(0, 3)
 	return s
 
-func make_btn(t: String, cb: Callable, h: float = 56.0, col: Color = Color("2e9e4f"), fs: int = 24) -> Button:
+# panel kaca (glassmorphism) untuk kartu/popup premium
+func glass(c: Color = Color(0.06, 0.08, 0.14, 0.88), r: int = 26) -> StyleBoxFlat:
+	var s := panel_box(c, r)
+	s.border_color = Color(1, 1, 1, 0.14)
+	s.set_border_width_all(1)
+	s.shadow_size = 16
+	s.shadow_offset = Vector2(0, 6)
+	s.set_content_margin_all(18)
+	return s
+
+func make_btn(t: String, cb: Callable, h: float = 56.0, col: Color = Color("00b87c"), fs: int = 22) -> Button:
 	var b := Button.new()
 	b.text = t
 	b.custom_minimum_size = Vector2(0, h)
 	b.add_theme_font_size_override("font_size", fs)
+	if font_bold: b.add_theme_font_override("font", font_bold)
 	for st in ["normal", "hover", "pressed", "focus", "disabled"]:
 		var c := col
 		if st == "pressed": c = col.darkened(0.3)
-		elif st == "hover": c = col.lightened(0.1)
-		elif st == "disabled": c = Color(0.3, 0.3, 0.33)
-		b.add_theme_stylebox_override(st, panel_box(c, 14))
+		elif st == "hover": c = col.lightened(0.08)
+		elif st == "disabled": c = Color(0.25, 0.27, 0.32)
+		var sb := panel_box(c, int(minf(h * 0.38, 22.0)))
+		sb.border_color = Color(1, 1, 1, 0.18) if st != "pressed" else Color(1, 1, 1, 0.05)
+		b.add_theme_stylebox_override(st, sb)
+	b.resized.connect(func(): b.pivot_offset = b.size / 2.0)
+	b.button_down.connect(func(): create_tween().tween_property(b, "scale", Vector2(0.94, 0.94), 0.07))
+	b.button_up.connect(func(): create_tween().tween_property(b, "scale", Vector2.ONE, 0.12).set_trans(Tween.TRANS_BACK))
 	b.pressed.connect(cb)
 	return b
+
+# animasi masuk: geser + fade
+func pop_in(c: Control, delay: float = 0.0, from: Vector2 = Vector2(0, 30)) -> void:
+	c.modulate.a = 0.0
+	var target := c.position
+	c.position = target + from
+	var tw := create_tween().set_parallel(true)
+	tw.tween_property(c, "modulate:a", 1.0, 0.35).set_delay(delay)
+	tw.tween_property(c, "position", target, 0.45).set_delay(delay).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+
+# helper penempatan tanpa bergantung ukuran parent (anchor + offset eksplisit)
+# corner: "tl","tr","bl","br","tc","bc"
+func place(c: Control, corner: String, w: float, h: float, mx: float = 20.0, my: float = 20.0) -> void:
+	c.anchor_left = 1.0 if corner in ["tr", "br"] else (0.5 if corner in ["tc", "bc"] else 0.0)
+	c.anchor_right = c.anchor_left
+	c.anchor_top = 1.0 if corner in ["bl", "br", "bc"] else 0.0
+	c.anchor_bottom = c.anchor_top
+	match corner:
+		"tl", "bl": c.offset_left = mx
+		"tr", "br": c.offset_left = -(w + mx)
+		_: c.offset_left = -w / 2.0
+	c.offset_right = c.offset_left + w
+	if corner in ["tl", "tr", "tc"]: c.offset_top = my
+	else: c.offset_top = -(h + my)
+	c.offset_bottom = c.offset_top + h
+	c.grow_horizontal = Control.GROW_DIRECTION_BEGIN if corner in ["tr", "br"] else Control.GROW_DIRECTION_END
+	c.grow_vertical = Control.GROW_DIRECTION_BEGIN if corner in ["bl", "br", "bc"] else Control.GROW_DIRECTION_END
 
 func rupiah(n: int) -> String:
 	var s := str(absi(n))
@@ -153,7 +205,8 @@ func toast(t: String) -> void:
 	var l := Label.new()
 	l.text = t
 	l.add_theme_font_size_override("font_size", 26)
-	l.add_theme_stylebox_override("normal", panel_box(Color(0, 0, 0, 0.82), 14))
+	l.add_theme_stylebox_override("normal", glass(Color(0.05, 0.07, 0.12, 0.92), 18))
+	if font_bold: l.add_theme_font_override("font", font_bold)
 	layer.add_child(l)
 	await get_tree().process_frame
 	var vp := get_viewport().get_visible_rect().size
