@@ -5,6 +5,9 @@ on:
     branches: [main, master]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   export-android:
     runs-on: ubuntu-latest
@@ -12,6 +15,22 @@ jobs:
       image: barichello/godot-ci:4.3
     steps:
       - uses: actions/checkout@v4
+
+      - name: Terapkan patch otomatis (file patch*.zip di root repo)
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          if ls patch*.zip >/dev/null 2>&1; then
+            for z in patch*.zip; do
+              echo "Menerapkan $z"
+              unzip -o "$z"
+              git rm -q -f "$z"
+            done
+            git add -A
+            git -c user.name="patch-bot" -c user.email="patch-bot@users.noreply.github.com" commit -m "Terapkan patch otomatis" || true
+            git push || echo "Push gagal (build tetap memakai file yang sudah dipatch)"
+          else
+            echo "Tidak ada patch*.zip, lanjut build"
+          fi
 
       - name: Siapkan export template + Android SDK
         run: |
