@@ -1,7 +1,7 @@
 extends Node3D
 # Lobby: karakter + motor, hotbar Karakter|Event|Vault|Settings, tombol Mulai
 
-const BIKE_COLORS := ["2e9e4f", "e74c3c", "2980b9", "f39c12", "8e44ad", "2d3436"]
+const BIKE_COLORS := [["Merah", "d3202a"], ["Hitam", "1a1a1e"], ["Biru", "1565e0"], ["Pink", "e0408f"], ["Silver", "b9bec7"], ["Putih", "f1f3f6"]]
 
 var pivot: Node3D
 var char_node: Node3D
@@ -272,13 +272,26 @@ func _tab_char() -> void:
 			Global.ACCENT if i == int(a.char) else Color("1b2740"), 20)
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		g.add_child(b)
-	_text("Warna motor", 24)
-	var h := HBoxContainer.new()
-	h.add_theme_constant_override("separation", 8)
+	_text("Motor: Skuter Matic Beat — pilih warna", 22)
+	var h := GridContainer.new()
+	h.columns = 3
+	h.add_theme_constant_override("h_separation", 8)
+	h.add_theme_constant_override("v_separation", 8)
 	holder_box.add_child(h)
 	for c in BIKE_COLORS:
-		var b := Global.make_btn("", func(): _pick_bike(c), 56, Color(c), 20)
-		b.custom_minimum_size.x = 70
+		var sel: bool = str(a.bike_color) == c[1]
+		var b := Global.make_btn(c[0], func(): _pick_bike(c[1]), 52, Color(c[1]), 18)
+		if c[0] in ["Silver", "Putih"]:
+			b.add_theme_color_override("font_color", Color("1a1a1e"))
+			b.add_theme_color_override("font_hover_color", Color("1a1a1e"))
+			b.add_theme_color_override("font_pressed_color", Color("1a1a1e"))
+		if sel:
+			for st in ["normal", "hover", "pressed", "focus"]:
+				var sb := b.get_theme_stylebox(st).duplicate() as StyleBoxFlat
+				sb.border_color = Global.ACCENT
+				sb.set_border_width_all(4)
+				b.add_theme_stylebox_override(st, sb)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		h.add_child(b)
 
 func _pick_char(i: int) -> void:
@@ -292,6 +305,8 @@ func _pick_bike(c: String) -> void:
 	a.bike_color = c
 	Global.save_all()
 	_model()
+	_clear()
+	_tab_char()
 
 func _tab_settings() -> void:
 	var s := Global.settings

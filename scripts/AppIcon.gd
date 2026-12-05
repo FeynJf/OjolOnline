@@ -10,6 +10,7 @@ var text := ""
 var val := 0.0
 var seed_i := 0
 var rpx := 34.0
+var stops: Array = []   # [[t, Color], ...] untuk gradien multi-warna
 
 func _init(k: String = "app", a: String = "") -> void:
 	kind = k
@@ -32,13 +33,23 @@ func _rr(r: Rect2, rad: float, steps: int = 6) -> PackedVector2Array:
 			pts.append(Vector2(c[0], c[1]) + Vector2(cos(a), sin(a)) * rad)
 	return pts
 
+func _col_at(t: float, ca: Color, cb: Color) -> Color:
+	if stops.size() < 2:
+		return ca.lerp(cb, clampf(t, 0.0, 1.0))
+	for i in range(stops.size() - 1):
+		var t0: float = stops[i][0]
+		var t1: float = stops[i + 1][0]
+		if t <= t1:
+			return (stops[i][1] as Color).lerp(stops[i + 1][1], clampf((t - t0) / maxf(t1 - t0, 0.0001), 0.0, 1.0))
+	return stops[stops.size() - 1][1]
+
 func _grad_poly(pts: PackedVector2Array, ca: Color, cb: Color, diagonal: bool = false) -> void:
 	var cols := PackedColorArray()
 	var h := maxf(size.y, 1.0)
 	var w := maxf(size.x, 1.0)
 	for p in pts:
 		var t := (p.y / h) if not diagonal else clampf((p.x / w + p.y / h) / 2.0, 0.0, 1.0)
-		cols.append(ca.lerp(cb, clampf(t, 0.0, 1.0)))
+		cols.append(_col_at(t, ca, cb))
 	draw_polygon(pts, cols)
 
 func _draw() -> void:
@@ -67,6 +78,70 @@ func _draw() -> void:
 		"search":
 			draw_arc(Vector2(size.x * 0.44, size.y * 0.44), size.x * 0.26, 0, TAU, 20, c1, 2.2)
 			draw_line(Vector2(size.x * 0.64, size.y * 0.64), Vector2(size.x * 0.84, size.y * 0.84), c1, 2.4)
+		"homebar": draw_colored_polygon(_rr(Rect2(size.x * 0.28, size.y * 0.4, size.x * 0.44, size.y * 0.2), size.y * 0.1, 4), c1)
+		"island": draw_colored_polygon(_rr(Rect2(Vector2.ZERO, size), size.y / 2.0, 8), Color.BLACK)
+		"navrecent":
+			for i in 3:
+				draw_line(Vector2(size.x * (0.34 + i * 0.16), size.y * 0.25), Vector2(size.x * (0.34 + i * 0.16), size.y * 0.75), c1, 2.4)
+		"navsquare":
+			var q := _rr(Rect2(size.x * 0.3, size.y * 0.25, size.x * 0.4, size.y * 0.5), size.x * 0.1, 4)
+			q.append(q[0])
+			draw_polyline(q, c1, 2.4)
+		"navchev": draw_polyline(PackedVector2Array([Vector2(size.x * 0.62, size.y * 0.22), Vector2(size.x * 0.34, size.y * 0.5), Vector2(size.x * 0.62, size.y * 0.78)]), c1, 2.6)
+		"home":
+			draw_colored_polygon(PackedVector2Array([Vector2(size.x * 0.5, size.y * 0.18), Vector2(size.x * 0.84, size.y * 0.48), Vector2(size.x * 0.72, size.y * 0.48), Vector2(size.x * 0.72, size.y * 0.82), Vector2(size.x * 0.28, size.y * 0.82), Vector2(size.x * 0.28, size.y * 0.48), Vector2(size.x * 0.16, size.y * 0.48)]), c1)
+		"wallet":
+			var w := _rr(Rect2(size.x * 0.16, size.y * 0.26, size.x * 0.68, size.y * 0.5), size.x * 0.1, 4)
+			w.append(w[0])
+			draw_polyline(w, c1, 2.2)
+			draw_circle(Vector2(size.x * 0.68, size.y * 0.5), size.x * 0.05, c1)
+		"clipboard":
+			var cb := _rr(Rect2(size.x * 0.25, size.y * 0.2, size.x * 0.5, size.y * 0.62), size.x * 0.06, 4)
+			cb.append(cb[0])
+			draw_polyline(cb, c1, 2.2)
+			draw_line(Vector2(size.x * 0.35, size.y * 0.42), Vector2(size.x * 0.65, size.y * 0.42), c1, 2.0)
+			draw_line(Vector2(size.x * 0.35, size.y * 0.55), Vector2(size.x * 0.65, size.y * 0.55), c1, 2.0)
+			draw_line(Vector2(size.x * 0.35, size.y * 0.68), Vector2(size.x * 0.55, size.y * 0.68), c1, 2.0)
+		"person":
+			draw_arc(Vector2(size.x / 2.0, size.y * 0.36), size.x * 0.15, 0, TAU, 18, c1, 2.2)
+			draw_arc(Vector2(size.x / 2.0, size.y * 0.86), size.x * 0.26, PI, TAU, 14, c1, 2.2)
+		"power":
+			draw_arc(size / 2.0, size.x * 0.26, deg_to_rad(-60), deg_to_rad(240), 20, c1, 2.8)
+			draw_line(Vector2(size.x / 2.0, size.y * 0.2), Vector2(size.x / 2.0, size.y * 0.5), c1, 2.8)
+		"chat":
+			var ch := _rr(Rect2(size.x * 0.2, size.y * 0.24, size.x * 0.6, size.y * 0.44), size.x * 0.1, 4)
+			ch.append(ch[0])
+			draw_polyline(ch, c1, 2.0)
+			draw_line(Vector2(size.x * 0.34, size.y * 0.68), Vector2(size.x * 0.3, size.y * 0.82), c1, 2.0)
+		"call":
+			draw_arc(Vector2(size.x * 0.5, size.y * 0.5), size.x * 0.24, deg_to_rad(120), deg_to_rad(300), 12, c1, 4.0)
+			draw_circle(Vector2(size.x * 0.34, size.y * 0.68), size.x * 0.06, c1)
+			draw_circle(Vector2(size.x * 0.66, size.y * 0.32), size.x * 0.06, c1)
+		"moon":
+			draw_arc(size / 2.0, size.x * 0.28, deg_to_rad(40), deg_to_rad(300), 18, c1, 3.0)
+		"pin":
+			draw_circle(Vector2(size.x / 2.0, size.y * 0.38), size.x * 0.26, c1)
+			draw_colored_polygon(PackedVector2Array([Vector2(size.x * 0.28, size.y * 0.5), Vector2(size.x * 0.72, size.y * 0.5), Vector2(size.x / 2.0, size.y * 0.92)]), c1)
+			draw_circle(Vector2(size.x / 2.0, size.y * 0.38), size.x * 0.1, c2)
+		"sun":
+			draw_circle(size / 2.0, size.x * 0.2, c1)
+			for i in 8:
+				var a := i * TAU / 8.0
+				draw_line(size / 2.0 + Vector2(cos(a), sin(a)) * size.x * 0.3, size / 2.0 + Vector2(cos(a), sin(a)) * size.x * 0.42, c1, 2.2)
+		"lock":
+			var lk := _rr(Rect2(size.x * 0.25, size.y * 0.45, size.x * 0.5, size.y * 0.38), size.x * 0.08, 4)
+			draw_colored_polygon(lk, c1)
+			draw_arc(Vector2(size.x / 2.0, size.y * 0.45), size.x * 0.16, PI, TAU, 12, c1, 2.6)
+		"flash":
+			draw_colored_polygon(PackedVector2Array([Vector2(size.x * 0.55, size.y * 0.15), Vector2(size.x * 0.3, size.y * 0.55), Vector2(size.x * 0.48, size.y * 0.55), Vector2(size.x * 0.42, size.y * 0.88), Vector2(size.x * 0.7, size.y * 0.42), Vector2(size.x * 0.52, size.y * 0.42)]), c1)
+		"camera":
+			var cm := _rr(Rect2(size.x * 0.16, size.y * 0.3, size.x * 0.68, size.y * 0.46), size.x * 0.1, 4)
+			cm.append(cm[0])
+			draw_polyline(cm, c1, 2.2)
+			draw_arc(Vector2(size.x / 2.0, size.y * 0.53), size.x * 0.13, 0, TAU, 14, c1, 2.2)
+		"check":
+			draw_circle(size / 2.0, size.x * 0.46, c2)
+			draw_polyline(PackedVector2Array([Vector2(size.x * 0.28, size.y * 0.52), Vector2(size.x * 0.44, size.y * 0.68), Vector2(size.x * 0.74, size.y * 0.34)]), c1, 3.0)
 		"play": draw_colored_polygon(PackedVector2Array([Vector2(size.x * 0.32, size.y * 0.2), Vector2(size.x * 0.32, size.y * 0.8), Vector2(size.x * 0.8, size.y * 0.5)]), c1)
 		"pause":
 			draw_rect(Rect2(size.x * 0.28, size.y * 0.2, size.x * 0.16, size.y * 0.6), c1)

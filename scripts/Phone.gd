@@ -19,6 +19,18 @@ var tmp_name := ""
 var audio: AudioStreamPlayer
 var playing := ""
 var prog: ProgressBar
+var os := "android"
+var locked := true
+var nav_android: HBoxContainer
+var nav_ios: Control
+var island: AppIcon
+var hole: AppIcon
+var cd_bar: ProgressBar = null
+var cd_lbl: Label = null
+var nav_dist_lbl: Label = null
+var nav_ins_lbl: Label = null
+var nav_chev: AppIcon = null
+var nav_acc := 0.0
 var T := {"fg": Color.WHITE, "sub": Color(1, 1, 1, 0.6), "card": Color("1b2230")}
 
 const APPS := [
@@ -94,11 +106,11 @@ func _ready() -> void:
 	dock.alignment = BoxContainer.ALIGNMENT_CENTER
 	dock.add_theme_constant_override("separation", 18)
 	v.add_child(dock)
-	var nav := HBoxContainer.new()
-	nav.alignment = BoxContainer.ALIGNMENT_CENTER
-	nav.add_theme_constant_override("separation", 34)
-	v.add_child(nav)
-	for pair in [["navback", _back], ["navhome", _home], ["navpower", close_phone]]:
+	nav_android = HBoxContainer.new()
+	nav_android.alignment = BoxContainer.ALIGNMENT_CENTER
+	nav_android.add_theme_constant_override("separation", 40)
+	v.add_child(nav_android)
+	for pair in [["navrecent", func(): Global.toast("Aplikasi terbaru belum tersedia di beta")], ["navsquare", _home], ["navchev", _back]]:
 		var b := Button.new()
 		b.flat = true
 		b.custom_minimum_size = Vector2(54, 30)
@@ -107,11 +119,38 @@ func _ready() -> void:
 		ic.c1 = Color(1, 1, 1, 0.85)
 		ic.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		b.add_child(ic)
-		nav.add_child(b)
-	var hole := AppIcon.new("hole")
+		nav_android.add_child(b)
+	var hb := Button.new()
+	hb.flat = true
+	hb.custom_minimum_size = Vector2(0, 26)
+	hb.pressed.connect(_home)
+	var hbi := AppIcon.new("homebar")
+	hbi.c1 = Color(1, 1, 1, 0.9)
+	hbi.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	hb.add_child(hbi)
+	nav_ios = hb
+	v.add_child(hb)
+	hole = AppIcon.new("hole")
 	hole.size = Vector2(13, 13)
 	hole.position = Vector2(w / 2.0 - 6.5, 14)
 	root.add_child(hole)
+	island = AppIcon.new("island")
+	island.size = Vector2(96, 28)
+	island.position = Vector2(w / 2.0 - 48, 10)
+	root.add_child(island)
+	# tombol power di sisi kanan bingkai (menutup HP)
+	var pw := Button.new()
+	pw.flat = true
+	pw.size = Vector2(16, 70)
+	pw.position = Vector2(w + 4, 130)
+	pw.pressed.connect(close_phone)
+	var pwv := ColorRect.new()
+	pwv.color = Color("8c8f98")
+	pwv.size = Vector2(4, 70)
+	pwv.position = Vector2(8, 0)
+	pwv.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pw.add_child(pwv)
+	root.add_child(pw)
 	audio = AudioStreamPlayer.new()
 	add_child(audio)
 
@@ -124,6 +163,19 @@ func _process(_d: float) -> void:
 	status.c2 = T.fg
 	status.val = 0.85
 	status.queue_redraw()
+	if cd_bar and is_instance_valid(cd_bar) and world.order_state == "offered":
+		cd_bar.value = float(world.order.ttl)
+		cd_lbl.text = "%ds" % int(ceil(float(world.order.ttl)))
+	elif cd_bar and is_instance_valid(cd_bar) and world.order_state != "offered" and cur == "driver_order":
+		call_deferred("go", "driver_order", null, false)
+		cd_bar = null
+	nav_acc += _d
+	if nav_acc > 0.4 and nav_dist_lbl and is_instance_valid(nav_dist_lbl) and (world.order_state == "pickup" or world.order_state == "ride"):
+		nav_acc = 0.0
+		var ins: Dictionary = world.nav_instruction()
+		nav_dist_lbl.text = "%d m" % int(ins.dist)
+		nav_ins_lbl.text = str(ins.text)
+		nav_chev.rotation_degrees = 90.0 if "Lurus" in str(ins.text) or "Tiba" in str(ins.text) else (180.0 if "kanan" in str(ins.text) else 0.0)
 	if prog and is_instance_valid(prog) and audio.playing and audio.stream:
 		prog.value = audio.get_playback_position() / maxf(audio.stream.get_length(), 1.0) * 100.0
 
@@ -140,8 +192,13 @@ func _frame_style(col: Color) -> StyleBoxFlat:
 
 func open_phone() -> void:
 	ph = Global.acc().phone
+	os = str(ph.get("os", "android"))
 	var col := Color(str(ph.get("color", "3498db")))
-	(get_node("CenterContainer/Frame") if has_node("CenterContainer/Frame") else _find_frame()).add_theme_stylebox_override("panel", _frame_style(col))
+	_find_frame().add_theme_stylebox_override("panel", _frame_style(col))
+	island.visible = os == "ios"
+	hole.visible = os != "ios"
+	nav_ios.visible = os == "ios"
+	nav_android.visible = os != "ios"
 	visible = true
 	hist.clear()
 	cur = ""
@@ -150,6 +207,8 @@ func open_phone() -> void:
 	if not ph.setup:
 		setup_step = 0
 		go("setup")
+	elif locked:
+		go("lock")
 	else:
 		go("home")
 	var fr := _find_frame()
@@ -171,7 +230,7 @@ func close_phone() -> void:
 	world.on_phone_closed()
 
 func _home() -> void:
-	if ph.setup:
+	if ph.setup and not locked:
 		hist.clear()
 		go("home", null, false)
 
@@ -203,9 +262,10 @@ func go(id: String, arg = null, push: bool = true) -> void:
 	create_tween().tween_property(content, "modulate:a", 1.0, 0.18)
 
 # ---------- helper UI ----------
-func _theme(c1: Color, c2: Color, fg: Color = Color.WHITE, sub: Color = Color(1, 1, 1, 0.6), card: Color = Color("1b2230")) -> void:
+func _theme(c1: Color, c2: Color, fg: Color = Color.WHITE, sub: Color = Color(1, 1, 1, 0.6), card: Color = Color("1b2230"), stops: Array = []) -> void:
 	screen_bg.c1 = c1
 	screen_bg.c2 = c2
+	screen_bg.stops = stops
 	screen_bg.queue_redraw()
 	T = {"fg": fg, "sub": sub, "card": card}
 
@@ -390,54 +450,339 @@ func _finish_setup() -> void:
 	Global.toast("HP aktif! Pasang aplikasi lewat Store App")
 	go("home", null, false)
 
-# ---------- beranda ----------
-func s_home() -> void:
-	var col := Color(str(ph.get("color", "3498db")))
-	_theme(col.darkened(0.55), col.darkened(0.85), Color.WHITE, Color(1, 1, 1, 0.7), Color(1, 1, 1, 0.12))
+# ---------- layar kunci ----------
+const DAYS := ["Minggu", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu"]
+const MONTHS := ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"]
+const IOS_WALL := [[0.0, Color("f6e2a0")], [0.3, Color("f4a5a0")], [0.62, Color("3aa6b9")], [1.0, Color("0b3a63")]]
+const AND_WALL := [[0.0, Color("6a49b8")], [0.35, Color("2a2050")], [0.7, Color("15131f")], [1.0, Color("0d0c14")]]
+
+func _ignore_mouse(n: Node) -> void:
+	if n is Control and not (n is Button):
+		(n as Control).mouse_filter = Control.MOUSE_FILTER_IGNORE
+	for c in n.get_children():
+		_ignore_mouse(c)
+
+func rp_short(n: int) -> String:
+	if n >= 100000:
+		return "Rp %drb" % int(n / 1000)
+	return Global.rupiah(n)
+
+func s_lock() -> void:
+	_theme(Color("1b1a4a"), Color("070612"), Color.WHITE, Color(1, 1, 1, 0.8), Color(1, 1, 1, 0.15), IOS_WALL if os == "ios" else [[0.0, Color("232163")], [0.5, Color("0d0c26")], [1.0, Color("05050f")]])
+	var b := Button.new()
+	b.flat = true
+	b.custom_minimum_size = Vector2(0, 520)
+	b.pressed.connect(func():
+		locked = false
+		go("home", null, false))
+	content.add_child(b)
+	var v := VBoxContainer.new()
+	v.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	v.add_theme_constant_override("separation", 6)
+	b.add_child(v)
 	var t := Time.get_time_dict_from_system()
 	var d := Time.get_date_dict_from_system()
-	var days := ["Minggu", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu"]
-	lbl("%02d:%02d" % [t.hour, t.minute], 58, Color.WHITE, true).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	lbl("%s, %d" % [days[d.weekday], d.day], 15, Color(1, 1, 1, 0.8)).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	var w := card(null, Color(1, 1, 1, 0.12), 22)
-	lbl("Saldo " + str(ph.get("sim", "")), 12, Color(1, 1, 1, 0.7), false, w)
-	lbl(Global.rupiah(money()), 24, Global.ACCENT, true, w)
-	lbl("Halo, %s" % ph.owner, 12, Color(1, 1, 1, 0.7), false, w)
-	lbl(" ", 6)
+	var lk := AppIcon.new("lock")
+	lk.c1 = Color.WHITE
+	lk.custom_minimum_size = Vector2(28, 28)
+	lk.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	v.add_child(lk)
+	var dl := Label.new()
+	dl.text = "%s, %d %s" % [DAYS[d.weekday], d.day, MONTHS[d.month - 1]]
+	dl.add_theme_font_size_override("font_size", 14)
+	dl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(dl)
+	var tl := Label.new()
+	tl.text = "%02d:%02d" % [t.hour, t.minute]
+	tl.add_theme_font_size_override("font_size", 78)
+	tl.add_theme_font_override("font", Global.font_bold)
+	tl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(tl)
+	var sp := Control.new()
+	sp.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	v.add_child(sp)
+	var hint := Label.new()
+	hint.text = "Ketuk untuk membuka"
+	hint.add_theme_font_size_override("font_size", 13)
+	hint.modulate = Color(1, 1, 1, 0.8)
+	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(hint)
+	var row := HBoxContainer.new()
+	v.add_child(row)
+	for kind in ["flash", "camera"]:
+		var cc := PanelContainer.new()
+		cc.add_theme_stylebox_override("panel", Global.panel_box(Color(0, 0, 0, 0.35), 30))
+		cc.custom_minimum_size = Vector2(48, 48)
+		var ic := AppIcon.new(kind)
+		ic.c1 = Color.WHITE
+		ic.custom_minimum_size = Vector2(26, 26)
+		cc.add_child(ic)
+		row.add_child(cc)
+		if kind == "flash":
+			var sp2 := Control.new()
+			sp2.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			row.add_child(sp2)
+	_ignore_mouse(b)
+
+# ---------- beranda ----------
+func s_home() -> void:
 	var inst: Array = ph.apps
 	var in_dock: Array = []
 	for id in DOCK_PRIORITY:
 		if id in inst and in_dock.size() < 4: in_dock.append(id)
+	if os == "ios":
+		_home_ios(inst, in_dock)
+	else:
+		_home_android(inst, in_dock)
+
+func _app_cell(id: String, name: String, sz: float, label_col: Color = Color.WHITE) -> VBoxContainer:
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 3)
+	var bt := app_btn(id, sz, func(): go(id), vb)
+	bt.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	var n := Label.new()
+	n.text = name
+	n.add_theme_font_size_override("font_size", 10)
+	n.add_theme_color_override("font_color", label_col)
+	n.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.35))
+	n.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	n.clip_text = true
+	n.custom_minimum_size.x = sz + 6
+	vb.add_child(n)
+	return vb
+
+func _app_name(id: String) -> String:
+	for a in APPS:
+		if a.id == id: return a.name
+	return id
+
+func _home_ios(inst: Array, in_dock: Array) -> void:
+	_theme(Color("f6e2a0"), Color("0b3a63"), Color.WHITE, Color(1, 1, 1, 0.8), Color(1, 1, 1, 0.18), IOS_WALL)
+	var a := Global.acc()
+	lbl(" ", 4)
+	var rest: Array = []
+	for app in APPS:
+		if app.id in inst and not (app.id in in_dock): rest.append(app.id)
+	var top := HBoxContainer.new()
+	top.add_theme_constant_override("separation", 12)
+	content.add_child(top)
+	var wp := Button.new()
+	wp.flat = true
+	wp.custom_minimum_size = Vector2(134, 134)
+	wp.pressed.connect(func(): go("driver"))
+	var wcard := PanelContainer.new()
+	wcard.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var wsb := Global.panel_box(Color("3a9bff"), 26)
+	wsb.set_content_margin_all(12)
+	wcard.add_theme_stylebox_override("panel", wsb)
+	wp.add_child(wcard)
+	var wv := VBoxContainer.new()
+	wv.add_theme_constant_override("separation", 0)
+	wcard.add_child(wv)
+	lbl("Driver Online", 12, Color(1, 1, 1, 0.85), true, wv)
+	lbl("Pendapatan", 10, Color(1, 1, 1, 0.7), false, wv)
+	lbl(rp_short(int(a.earn)), 22, Color.WHITE, true, wv)
+	lbl("%d trip  •  %s" % [a.orders, "Online" if a.driver_online else "Offline"], 10, Color(1, 1, 1, 0.85), false, wv)
+	_ignore_mouse(wp)
+	top.add_child(wp)
+	var g1 := GridContainer.new()
+	g1.columns = 2
+	g1.add_theme_constant_override("h_separation", 10)
+	g1.add_theme_constant_override("v_separation", 8)
+	top.add_child(g1)
+	for i in mini(4, rest.size()):
+		g1.add_child(_app_cell(rest[i], _app_name(rest[i]), 56))
 	var g := GridContainer.new()
 	g.columns = 4
-	g.add_theme_constant_override("h_separation", 10)
-	g.add_theme_constant_override("v_separation", 14)
+	g.add_theme_constant_override("h_separation", 8)
+	g.add_theme_constant_override("v_separation", 12)
 	content.add_child(g)
-	for app in APPS:
-		if not (app.id in inst) or app.id in in_dock: continue
-		var vb := VBoxContainer.new()
-		vb.alignment = BoxContainer.ALIGNMENT_CENTER
-		app_btn(app.id, 58, func(): go(app.id), vb)
-		var n := Label.new()
-		n.text = app.name
-		n.add_theme_font_size_override("font_size", 10)
-		n.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		n.clip_text = true
-		n.custom_minimum_size.x = 60
-		vb.add_child(n)
-		g.add_child(vb)
-	# dock
+	for i in range(4, rest.size()):
+		g.add_child(_app_cell(rest[i], _app_name(rest[i]), 58))
+	# search + dock (menempel di bawah)
+	var sh := HBoxContainer.new()
+	sh.alignment = BoxContainer.ALIGNMENT_CENTER
+	footer.add_child(sh)
+	var sp := PanelContainer.new()
+	sp.add_theme_stylebox_override("panel", Global.panel_box(Color(0, 0, 0, 0.3), 20))
+	sh.add_child(sp)
+	var sph := HBoxContainer.new()
+	sph.add_theme_constant_override("separation", 4)
+	sp.add_child(sph)
+	var si := AppIcon.new("search")
+	si.c1 = Color.WHITE
+	si.custom_minimum_size = Vector2(14, 14)
+	sph.add_child(si)
+	var cari := lbl("Cari", 11, Color.WHITE, false, sph)
+	cari.autowrap_mode = TextServer.AUTOWRAP_OFF
+	cari.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	sp.custom_minimum_size = Vector2(80, 28)
 	var dp := PanelContainer.new()
-	dp.add_theme_stylebox_override("panel", Global.panel_box(Color(1, 1, 1, 0.14), 28))
+	dp.add_theme_stylebox_override("panel", Global.panel_box(Color(0.1, 0.2, 0.3, 0.45), 30))
 	dp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	dock.add_child(dp)
-	dock.alignment = BoxContainer.ALIGNMENT_CENTER
 	var dh := HBoxContainer.new()
 	dh.alignment = BoxContainer.ALIGNMENT_CENTER
 	dh.add_theme_constant_override("separation", 14)
 	dp.add_child(dh)
 	for id in in_dock:
 		app_btn(id, 54, func(): go(id), dh)
+
+func _home_android(inst: Array, in_dock: Array) -> void:
+	_theme(Color("6a49b8"), Color("0d0c14"), Color.WHITE, Color(1, 1, 1, 0.8), Color(1, 1, 1, 0.9), AND_WALL)
+	var a := Global.acc()
+	var d := Time.get_date_dict_from_system()
+	var dark := Color("202124")
+	# widget kalender
+	var cw := PanelContainer.new()
+	var csb := Global.panel_box(Color("fbfbfd"), 26)
+	csb.set_content_margin_all(12)
+	cw.add_theme_stylebox_override("panel", csb)
+	content.add_child(cw)
+	var ch := HBoxContainer.new()
+	ch.add_theme_constant_override("separation", 10)
+	cw.add_child(ch)
+	var cl := VBoxContainer.new()
+	cl.add_theme_constant_override("separation", 2)
+	ch.add_child(cl)
+	lbl(MONTHS[d.month - 1], 15, dark, true, cl)
+	var cg := GridContainer.new()
+	cg.columns = 7
+	cg.add_theme_constant_override("h_separation", 2)
+	cg.add_theme_constant_override("v_separation", 1)
+	cl.add_child(cg)
+	for h in ["M", "S", "S", "R", "K", "J", "S"]:
+		var hl := Label.new()
+		hl.text = h
+		hl.add_theme_font_size_override("font_size", 8)
+		hl.add_theme_color_override("font_color", Color("5f6368"))
+		hl.custom_minimum_size = Vector2(17, 13)
+		hl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		cg.add_child(hl)
+	var first_wd: int = posmod(int(d.weekday) - (int(d.day) - 1), 7)
+	var leap: bool = (int(d.year) % 4 == 0 and int(d.year) % 100 != 0) or int(d.year) % 400 == 0
+	var dim: int = [31, 29 if leap else 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][int(d.month) - 1]
+	for i in first_wd:
+		cg.add_child(Control.new())
+	for day in range(1, dim + 1):
+		var dl := Label.new()
+		dl.text = str(day)
+		dl.add_theme_font_size_override("font_size", 8)
+		dl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		dl.custom_minimum_size = Vector2(17, 15)
+		if day == d.day:
+			dl.add_theme_color_override("font_color", Color.WHITE)
+			dl.add_theme_stylebox_override("normal", Global.panel_box(dark, 6))
+		else:
+			dl.add_theme_color_override("font_color", dark)
+		cg.add_child(dl)
+	var cr := VBoxContainer.new()
+	cr.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cr.add_theme_constant_override("separation", 6)
+	ch.add_child(cr)
+	for ev in [["Driver Online", "Online" if a.driver_online else "Offline", Color("5b8def")], ["Trip selesai", "%d trip" % a.orders, Color("e8625a")], ["Saldo", Global.rupiah(int(a.money)), Color("7cb342")]]:
+		var eh := HBoxContainer.new()
+		eh.add_theme_constant_override("separation", 5)
+		cr.add_child(eh)
+		var dot := Panel.new()
+		dot.custom_minimum_size = Vector2(7, 7)
+		dot.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+		dot.add_theme_stylebox_override("panel", Global.panel_box(ev[2], 5))
+		eh.add_child(dot)
+		var ev_v := VBoxContainer.new()
+		ev_v.add_theme_constant_override("separation", -2)
+		eh.add_child(ev_v)
+		var e1 := lbl(ev[0], 10, dark, true, ev_v)
+		e1.autowrap_mode = TextServer.AUTOWRAP_OFF
+		var e2 := lbl(ev[1], 9, Color("5f6368"), false, ev_v)
+		e2.autowrap_mode = TextServer.AUTOWRAP_OFF
+	# baris widget kecil
+	var wr := HBoxContainer.new()
+	wr.add_theme_constant_override("separation", 8)
+	content.add_child(wr)
+	var w1 := _small_widget(wr, 62, 92)
+	var sun := AppIcon.new("sun")
+	sun.c1 = Color("ffb300")
+	sun.custom_minimum_size = Vector2(30, 30)
+	sun.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	w1.add_child(sun)
+	lbl("Cerah 31°", 10, dark, false, w1).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var w2 := _small_widget(wr, 62, 92, func():
+		world.set_online(not a.driver_online)
+		Global.toast("Driver Online: " + ("ONLINE" if a.driver_online else "OFFLINE"))
+		go("home", null, false))
+	var pw := PanelContainer.new()
+	pw.add_theme_stylebox_override("panel", Global.panel_box(Color("f6a05a") if not a.driver_online else Color("2fc16b"), 30))
+	pw.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	var pi := AppIcon.new("power")
+	pi.c1 = Color.WHITE
+	pi.custom_minimum_size = Vector2(26, 26)
+	pw.add_child(pi)
+	w2.add_child(pw)
+	lbl("Mulai narik" if not a.driver_online else "Online", 9, dark, false, w2).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_ignore_mouse(w1.get_parent().get_parent())
+	_ignore_mouse(w2.get_parent().get_parent())
+	var w3 := _small_widget(wr, 120, 92)
+	w3.get_parent().size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lbl(Global.rupiah(int(a.earn)), 18, dark, true, w3).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lbl("pendapatan total", 9, Color("5f6368"), false, w3).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var pb := ProgressBar.new()
+	pb.max_value = 100000.0
+	pb.value = minf(float(a.earn), 100000.0)
+	pb.show_percentage = false
+	pb.custom_minimum_size.y = 8
+	var fill := Global.panel_box(Color("2fc16b"), 4)
+	fill.shadow_size = 0
+	pb.add_theme_stylebox_override("fill", fill)
+	var bgs := Global.panel_box(Color("e5e7eb"), 4)
+	bgs.shadow_size = 0
+	pb.add_theme_stylebox_override("background", bgs)
+	w3.add_child(pb)
+	_ignore_mouse(w3.get_parent().get_parent())
+	# grid aplikasi
+	var g := GridContainer.new()
+	g.columns = 4
+	g.add_theme_constant_override("h_separation", 8)
+	g.add_theme_constant_override("v_separation", 12)
+	content.add_child(g)
+	for app in APPS:
+		if app.id in inst and not (app.id in in_dock):
+			g.add_child(_app_cell(app.id, app.name, 56))
+	# titik halaman + dock
+	var pd := HBoxContainer.new()
+	pd.alignment = BoxContainer.ALIGNMENT_CENTER
+	pd.add_theme_constant_override("separation", 8)
+	footer.add_child(pd)
+	for i in 3:
+		var dot := Panel.new()
+		dot.custom_minimum_size = Vector2(7, 7)
+		dot.add_theme_stylebox_override("panel", Global.panel_box(Color(1, 1, 1, 0.9 if i == 1 else 0.4), 5))
+		pd.add_child(dot)
+	var dh := HBoxContainer.new()
+	dh.alignment = BoxContainer.ALIGNMENT_CENTER
+	dh.add_theme_constant_override("separation", 16)
+	dock.add_child(dh)
+	dh.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	for id in in_dock:
+		app_btn(id, 54, func(): go(id), dh)
+
+func _small_widget(parent: Node, w: float, h: float, cb: Callable = Callable()) -> VBoxContainer:
+	var b := Button.new()
+	b.flat = true
+	b.custom_minimum_size = Vector2(w, h)
+	parent.add_child(b)
+	var p := PanelContainer.new()
+	p.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var sb := Global.panel_box(Color("fbfbfd"), 22)
+	sb.set_content_margin_all(8)
+	p.add_theme_stylebox_override("panel", sb)
+	b.add_child(p)
+	var v := VBoxContainer.new()
+	v.alignment = BoxContainer.ALIGNMENT_CENTER
+	v.add_theme_constant_override("separation", 2)
+	p.add_child(v)
+	b.pressed.connect(cb if cb.is_valid() else func(): go("driver"))
+	return v
 
 # ---------- Store App ----------
 func s_store() -> void:
@@ -523,55 +868,518 @@ func _store_tickets() -> void:
 					go("store", "tix", false), Color("2e86de") if kind == "kapal" else Color("8e44ad"), 52, h, 12)
 			b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 
-# ---------- Driver Online ----------
+# ---------- Driver Online (desain terang ala aplikasi ojek asli) ----------
+const GREEN := Color("14a44d")
+
+func _drv_theme() -> void:
+	_theme(Color("f4f3ef"), Color("f4f3ef"), Color("1a1a1a"), Color("6c6c6c"), Color("ffffff"))
+
+func _driver_nav(active: String) -> void:
+	var pn := PanelContainer.new()
+	var sb := Global.panel_box(Color.WHITE, 18)
+	sb.shadow_size = 0
+	sb.set_content_margin_all(4)
+	pn.add_theme_stylebox_override("panel", sb)
+	footer.add_child(pn)
+	var h := HBoxContainer.new()
+	h.add_theme_constant_override("separation", 0)
+	pn.add_child(h)
+	for t in [["driver", "Beranda", "home"], ["driver_income", "Pendapatan", "wallet"], ["driver_order", "Order", "clipboard"], ["driver_account", "Akun", "person"]]:
+		var b := Button.new()
+		b.flat = true
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.custom_minimum_size = Vector2(0, 46)
+		b.pressed.connect(func():
+			hist.clear()
+			go(t[0], null, false))
+		var vb := VBoxContainer.new()
+		vb.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		vb.alignment = BoxContainer.ALIGNMENT_CENTER
+		vb.add_theme_constant_override("separation", 0)
+		b.add_child(vb)
+		var on: bool = t[0] == active
+		var ic := AppIcon.new(t[2])
+		ic.c1 = GREEN if on else Color("8a8a8a")
+		ic.custom_minimum_size = Vector2(24, 24)
+		ic.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		vb.add_child(ic)
+		var l := Label.new()
+		l.text = t[1]
+		l.add_theme_font_size_override("font_size", 9)
+		l.add_theme_color_override("font_color", GREEN if on else Color("8a8a8a"))
+		if on: l.add_theme_font_override("font", Global.font_bold)
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		vb.add_child(l)
+		h.add_child(b)
+
+func _phone_map(h: float, radius: float, north: bool) -> Control:
+	var box := Control.new()
+	box.custom_minimum_size = Vector2(0, h)
+	var mm: Control = (load("res://scripts/MiniMap.gd") as GDScript).new()
+	mm.world = world
+	mm.rect_mode = true
+	mm.light = true
+	mm.north_up = north
+	mm.radius_m = radius
+	mm.refresh = 0.25
+	mm.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	box.add_child(mm)
+	content.add_child(box)
+	return box
+
+func _white_card(parent: Node = null, rad: int = 18) -> VBoxContainer:
+	var v := card(parent, Color.WHITE, rad)
+	return v
+
+func _dk(t: String, sz: int = 13, bold: bool = false, parent: Node = null) -> Label:
+	return lbl(t, sz, Color("1a1a1a"), bold, parent)
+
+func _gr(t: String, sz: int = 11, parent: Node = null) -> Label:
+	return lbl(t, sz, Color("7a7a7a"), false, parent)
+
+func _pill_btn(t: String, cb: Callable, filled: bool, parent: Node, h: float = 44.0) -> Button:
+	var b := Global.make_btn(t, cb, h, GREEN if filled else Color.WHITE, 14)
+	if not filled:
+		for st in ["normal", "hover", "pressed", "focus"]:
+			var sb := Global.panel_box(Color.WHITE if st != "pressed" else Color("eeeeee"), int(h * 0.36))
+			sb.border_color = Color("d8d8d8")
+			sb.shadow_size = 0
+			b.add_theme_stylebox_override(st, sb)
+		b.add_theme_color_override("font_color", Color("1a1a1a"))
+		b.add_theme_color_override("font_hover_color", Color("1a1a1a"))
+		b.add_theme_color_override("font_pressed_color", Color("1a1a1a"))
+	parent.add_child(b)
+	return b
+
 func s_driver() -> void:
-	_theme(Color("0c3a24"), Color("07130d"), Color("f2fff7"), Color("9bc4ac"), Color("12301f"))
+	_drv_theme()
 	var a := Global.acc()
-	var hh := HBoxContainer.new()
-	content.add_child(hh)
-	var l := lbl("Driver Online", 22, null, true, hh)
-	l.autowrap_mode = TextServer.AUTOWRAP_OFF
-	avatar(str(a.driver), 38, hh)
 	var online: bool = a.driver_online
-	var c := card(null, Color("14452b"), 22)
-	var th := HBoxContainer.new()
-	c.add_child(th)
-	var vb := VBoxContainer.new()
-	vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	th.add_child(vb)
-	lbl("ONLINE" if online else "OFFLINE", 20, Global.ACCENT if online else Color("ff8a80"), true, vb)
-	lbl("Mencari penumpang di sekitarmu" if online else "Geser untuk mulai menerima orderan", 11, T.sub, false, vb)
-	var tg := AppIcon.new("toggle")
-	tg.c1 = Global.ACCENT
-	tg.val = 1.0 if online else 0.0
-	tg.custom_minimum_size = Vector2(62, 32)
-	tg.mouse_filter = Control.MOUSE_FILTER_STOP
-	tg.gui_input.connect(func(e):
-		if (e is InputEventMouseButton and e.pressed) or (e is InputEventScreenTouch and e.pressed):
-			world.set_online(not online)
-			go("driver", null, false))
-	th.add_child(tg)
-	var e := card(null, Color("123a26"), 22)
-	lbl("Total pendapatan", 12, T.sub, false, e)
-	lbl(Global.rupiah(int(a.earn)), 28, Color.WHITE, true, e)
-	var sh := HBoxContainer.new()
-	sh.add_theme_constant_override("separation", 8)
-	content.add_child(sh)
-	for pair in [["Orderan", str(a.orders)], ["Rating", "4.9"], ["Level", "Gold"]]:
-		var cc := card(sh, Color("123a26"), 16)
-		cc.get_parent().size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		lbl(pair[0], 11, T.sub, false, cc)
-		lbl(pair[1], 18, Color.WHITE, true, cc)
-	var os: String = world.order_state
-	var sc := card(null, Color("14452b"), 18)
-	if os == "pickup" or os == "ride":
-		lbl("Order aktif: " + str(world.order.name), 15, Global.ACCENT, true, sc)
-		lbl("Menuju titik jemput" if os == "pickup" else "Mengantar penumpang ke tujuan", 12, T.sub, false, sc)
-	elif os == "offered":
-		lbl("Ada orderan menunggu di layar utama", 13, Global.ACCENT, true, sc)
+	var box := _phone_map(300.0, 140.0, true)
+	var avb := Button.new()
+	avb.flat = true
+	avb.pressed.connect(func():
+		hist.clear()
+		go("driver_account", null, false))
+	var av := AppIcon.new("avatar")
+	av.c1 = Color.WHITE
+	av.c2 = GREEN
+	av.text = str(a.driver)
+	av.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	avb.add_child(av)
+	box.add_child(avb)
+	Global.place(avb, "tl", 44, 44, 8, 8)
+	var pill := PanelContainer.new()
+	var psb := Global.panel_box(Color.WHITE, 22)
+	psb.shadow_size = 4
+	psb.set_content_margin_all(8)
+	pill.add_theme_stylebox_override("panel", psb)
+	box.add_child(pill)
+	Global.place(pill, "tc", 150, 40, 0, 10)
+	var ph_ := HBoxContainer.new()
+	ph_.alignment = BoxContainer.ALIGNMENT_CENTER
+	ph_.add_theme_constant_override("separation", 6)
+	pill.add_child(ph_)
+	var dot := Panel.new()
+	dot.custom_minimum_size = Vector2(9, 9)
+	dot.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	dot.add_theme_stylebox_override("panel", Global.panel_box(GREEN if online else Color("9a9a9a"), 6))
+	ph_.add_child(dot)
+	_dk("Online" if online else "Offline", 14, true, ph_).size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	var pwr := Button.new()
+	pwr.flat = true
+	pwr.pressed.connect(func():
+		world.set_online(not online)
+		go("driver", null, false))
+	var pc := PanelContainer.new()
+	pc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	pc.add_theme_stylebox_override("panel", Global.panel_box(GREEN if online else Color("1f1f22"), 30))
+	var pi := AppIcon.new("power")
+	pi.c1 = Color.WHITE
+	pc.add_child(pi)
+	pc.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pwr.add_child(pc)
+	box.add_child(pwr)
+	Global.place(pwr, "tr", 44, 44, 8, 8)
+	# kartu status
+	var st := _white_card(null, 20)
+	var hh := HBoxContainer.new()
+	hh.add_theme_constant_override("separation", 6)
+	st.add_child(hh)
+	var d2 := Panel.new()
+	d2.custom_minimum_size = Vector2(8, 8)
+	d2.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	d2.add_theme_stylebox_override("panel", Global.panel_box(GREEN if online else Color("9a9a9a"), 6))
+	hh.add_child(d2)
+	lbl("MENUNGGU ORDER" if online else "ANDA SEDANG OFFLINE", 10, GREEN if online else Color("7a7a7a"), true, hh)
+	if online:
+		var sr := HBoxContainer.new()
+		sr.add_theme_constant_override("separation", 6)
+		st.add_child(sr)
+		for pair in [["Pendapatan", Global.rupiah(int(a.earn))], ["Trip selesai", str(a.orders)], ["Saldo", rp_short(int(a.money))]]:
+			var cv := VBoxContainer.new()
+			cv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			cv.add_theme_constant_override("separation", 0)
+			sr.add_child(cv)
+			_gr(pair[0], 9, cv)
+			_dk(pair[1], 13, true, cv).autowrap_mode = TextServer.AUTOWRAP_OFF
 	else:
-		lbl("Belum ada order aktif", 13, T.sub, false, sc)
-	btn("BUKA PETA", func(): world.open_map(), Color("1f9d62"), 44)
+		_dk("Order tidak akan masuk.", 12, true, st)
+		_gr("Tekan tombol daya di kanan atas untuk mulai narik.", 10, st)
+	var os_: String = world.order_state
+	if os_ == "offered" or os_ == "pickup" or os_ == "ride":
+		var ac := _white_card(null, 16)
+		_dk("Order aktif — " + str(world.order.name), 12, true, ac)
+		_pill_btn("Lihat order", func():
+			hist.clear()
+			go("driver_order", null, false), true, ac, 36)
+	if a.has("last_trip") and not (a.last_trip as Dictionary).is_empty():
+		var lt: Dictionary = a.last_trip
+		var lc := _white_card(null, 16)
+		_gr("Trip terakhir", 10, lc)
+		_dk("%s  →  %s" % [lt.from, lt.to], 12, true, lc)
+		_pill_btn("Rincian  +" + Global.rupiah(int(lt.net)), func(): go("driver_done"), false, lc, 34)
+	_driver_nav("driver")
+
+func s_driver_order() -> void:
+	_drv_theme()
+	cd_bar = null
+	nav_dist_lbl = null
+	var a := Global.acc()
+	var st: String = world.order_state
+	if st == "offered":
+		_order_offer_view()
+	elif st == "pickup" or st == "ride":
+		_order_nav_view()
+	else:
+		lbl(" ", 6)
+		var c := _white_card(null, 22)
+		var mi := AppIcon.new("clipboard")
+		mi.c1 = Color("b0b0b0")
+		mi.custom_minimum_size = Vector2(0, 50)
+		c.add_child(mi)
+		_dk("Belum ada order", 16, true, c).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		_gr("Aktifkan mode Online di Beranda, lalu berkendara. Order akan muncul di sini dan di layar game.", 11, c).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		if not a.driver_online:
+			_pill_btn("Aktifkan Online", func():
+				world.set_online(true)
+				go("driver_order", null, false), true, c, 44)
+	_driver_nav("driver_order")
+
+func _order_offer_view() -> void:
+	var o: Dictionary = world.order
+	var c := _white_card(null, 22)
+	var hh := HBoxContainer.new()
+	c.add_child(hh)
+	lbl("ORDER MASUK", 10, Color("6a6a6a"), true, hh)
+	cd_lbl = lbl("%ds" % int(ceil(float(o.ttl))), 12, Color("d23a3a"), true, hh)
+	cd_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	cd_bar = ProgressBar.new()
+	cd_bar.max_value = 20.0
+	cd_bar.value = float(o.ttl)
+	cd_bar.show_percentage = false
+	cd_bar.custom_minimum_size.y = 5
+	var fsb := Global.panel_box(Color("d23a3a"), 3)
+	fsb.shadow_size = 0
+	cd_bar.add_theme_stylebox_override("fill", fsb)
+	var bsb := Global.panel_box(Color("ececec"), 3)
+	bsb.shadow_size = 0
+	cd_bar.add_theme_stylebox_override("background", bsb)
+	c.add_child(cd_bar)
+	var km := (float(o.dp) + float(o.dt)) / 1000.0
+	var mid := HBoxContainer.new()
+	c.add_child(mid)
+	var lv := VBoxContainer.new()
+	lv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lv.add_theme_constant_override("separation", 0)
+	mid.add_child(lv)
+	_gr("Pendapatan Anda", 10, lv)
+	_dk(Global.rupiah(int(float(o.fare) * 0.92)), 24, true, lv)
+	var rv := VBoxContainer.new()
+	rv.add_theme_constant_override("separation", 2)
+	rv.custom_minimum_size.x = 110
+	mid.add_child(rv)
+	var kl := _gr("%.1f km · %d menit" % [km, int(km * 3.5) + 5], 10, rv)
+	kl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	kl.autowrap_mode = TextServer.AUTOWRAP_OFF
+	var badge := lbl("Tunai", 10, Color("444444"), false, rv)
+	badge.add_theme_stylebox_override("normal", Global.panel_box(Color("eeeeee"), 8))
+	badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	badge.size_flags_horizontal = Control.SIZE_SHRINK_END
+	badge.autowrap_mode = TextServer.AUTOWRAP_OFF
+	var rc := PanelContainer.new()
+	var rsb := Global.panel_box(Color("fafafa"), 16)
+	rsb.border_color = Color("e2e2e2")
+	rsb.shadow_size = 0
+	rc.add_theme_stylebox_override("panel", rsb)
+	c.add_child(rc)
+	var rl := VBoxContainer.new()
+	rl.add_theme_constant_override("separation", 6)
+	rc.add_child(rl)
+	var r1 := VBoxContainer.new()
+	r1.add_theme_constant_override("separation", 0)
+	rl.add_child(r1)
+	_gr("JEMPUT · %.1f KM DARI ANDA" % (float(o.dp) / 1000.0), 9, r1)
+	_dk(str(o.pick_name), 13, true, r1)
+	_gr(str(o.pick_addr), 10, r1)
+	var r2 := VBoxContainer.new()
+	r2.add_theme_constant_override("separation", 0)
+	rl.add_child(r2)
+	_gr("TUJUAN", 9, r2)
+	_dk(str(o.dest_name), 13, true, r2)
+	_gr(str(o.dest_addr), 10, r2)
+	var br := HBoxContainer.new()
+	br.add_theme_constant_override("separation", 8)
+	c.add_child(br)
+	var tb := _pill_btn("Tolak", func():
+		world._dismiss_offer()
+		world.order_timer = randf_range(5, 9)
+		go("driver_order", null, false), false, br, 46)
+	tb.custom_minimum_size.x = 80
+	var ab := _pill_btn("Terima order", func():
+		world._accept_order()
+		go("driver_order", null, false), true, br, 46)
+	ab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+
+func _order_nav_view() -> void:
+	var o: Dictionary = world.order
+	var ride: bool = world.order_state == "ride"
+	var box := _phone_map(290.0, 95.0, false)
+	var ins: Dictionary = world.nav_instruction()
+	var banner := PanelContainer.new()
+	var bsb := Global.panel_box(Color("26221f"), 14)
+	bsb.shadow_size = 4
+	bsb.set_content_margin_all(8)
+	banner.add_theme_stylebox_override("panel", bsb)
+	box.add_child(banner)
+	Global.place(banner, "tl", 280, 52, 8, 8)
+	var bh := HBoxContainer.new()
+	bh.add_theme_constant_override("separation", 8)
+	banner.add_child(bh)
+	nav_chev = AppIcon.new("navchev")
+	nav_chev.c1 = Color.WHITE
+	nav_chev.custom_minimum_size = Vector2(26, 26)
+	nav_chev.pivot_offset = Vector2(13, 13)
+	nav_chev.rotation_degrees = 90.0 if "Lurus" in str(ins.text) else (180.0 if "kanan" in str(ins.text) else 0.0)
+	bh.add_child(nav_chev)
+	var bv := VBoxContainer.new()
+	bv.add_theme_constant_override("separation", -2)
+	bh.add_child(bv)
+	nav_dist_lbl = lbl("%d m" % int(ins.dist), 16, Color.WHITE, true, bv)
+	nav_ins_lbl = lbl(str(ins.text), 10, Color(1, 1, 1, 0.75), false, bv)
+	nav_ins_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
+	nav_ins_lbl.clip_text = true
+	nav_ins_lbl.custom_minimum_size.x = 190
+	var c := _white_card(null, 22)
+	var dh := HBoxContainer.new()
+	dh.add_theme_constant_override("separation", 8)
+	c.add_child(dh)
+	var pin := AppIcon.new("pin")
+	pin.c1 = Color("e08a1e") if ride else GREEN
+	pin.c2 = Color.WHITE
+	pin.custom_minimum_size = Vector2(26, 30)
+	dh.add_child(pin)
+	var dv := VBoxContainer.new()
+	dv.add_theme_constant_override("separation", 0)
+	dv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	dh.add_child(dv)
+	_dk(str(o.dest_name) if ride else str(o.pick_name), 14, true, dv)
+	_gr(str(o.dest_addr) if ride else str(o.pick_addr), 10, dv)
+	var pr := HBoxContainer.new()
+	c.add_child(pr)
+	_gr("Dibayar dengan", 10, pr)
+	var pv := _dk("Tunai · " + Global.rupiah(int(o.fare)), 11, true, pr)
+	pv.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	var ph2 := HBoxContainer.new()
+	ph2.add_theme_constant_override("separation", 8)
+	c.add_child(ph2)
+	var av := AppIcon.new("avatar")
+	av.c1 = Color("e9e9e9")
+	av.c2 = Color("444444")
+	av.text = str(o.name)
+	av.custom_minimum_size = Vector2(36, 36)
+	ph2.add_child(av)
+	var nv := VBoxContainer.new()
+	nv.add_theme_constant_override("separation", 0)
+	nv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ph2.add_child(nv)
+	_dk(str(o.name) + " Prasetyo", 13, true, nv)
+	_gr("%.1f ★ · %d trip" % [float(o.rating), int(o.trips)], 10, nv)
+	for kind in ["chat", "call"]:
+		var bb := Button.new()
+		bb.flat = true
+		bb.custom_minimum_size = Vector2(36, 36)
+		bb.pressed.connect(func(): Global.toast("Fitur " + ("chat" if kind == "chat" else "telepon") + " penumpang belum tersedia di beta"))
+		var bp := PanelContainer.new()
+		bp.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		bp.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var bsb2 := Global.panel_box(Color("111111") if kind == "call" else Color.WHITE, 12)
+		bsb2.border_color = Color("333333")
+		bsb2.shadow_size = 0
+		bp.add_theme_stylebox_override("panel", bsb2)
+		var bi := AppIcon.new(kind)
+		bi.c1 = Color.WHITE if kind == "call" else Color("111111")
+		bp.add_child(bi)
+		bb.add_child(bp)
+		ph2.add_child(bb)
+	var rest := PanelContainer.new()
+	rest.add_theme_stylebox_override("panel", Global.panel_box(Color("fdeedb"), 12))
+	c.add_child(rest)
+	var rh := HBoxContainer.new()
+	rest.add_child(rh)
+	var mo := AppIcon.new("moon")
+	mo.c1 = Color("c47a18")
+	mo.custom_minimum_size = Vector2(18, 18)
+	rh.add_child(mo)
+	lbl("Istirahat setelah trip ini", 11, Color("6b4a1a"), true, rh)
+	var tg := AppIcon.new("toggle")
+	tg.c1 = GREEN
+	tg.custom_minimum_size = Vector2(38, 20)
+	rh.add_child(tg)
+	var gb := Global.make_btn("Sampai tujuan" if ride else "Menuju titik jemput", func(): world.open_map(), 48, GREEN, 14)
+	c.add_child(gb)
+
+func s_driver_income() -> void:
+	_drv_theme()
+	var a := Global.acc()
+	lbl("Pendapatan", 22, Color("1a1a1a"), true)
+	var c := _white_card(null, 22)
+	_gr("Total pendapatan", 10, c)
+	_dk(Global.rupiah(int(a.earn)), 26, true, c)
+	_gr("%d trip selesai  ·  komisi 8%%" % int(a.orders), 10, c)
+	var trips: Array = a.get("trips", [])
+	if trips.size() > 0:
+		var ch := _white_card(null, 18)
+		_gr("Pendapatan trip terakhir", 10, ch)
+		var bars := HBoxContainer.new()
+		bars.add_theme_constant_override("separation", 6)
+		bars.custom_minimum_size.y = 80
+		bars.alignment = BoxContainer.ALIGNMENT_CENTER
+		ch.add_child(bars)
+		var mx := 1
+		for t in trips: mx = maxi(mx, int(t.net))
+		for i in range(mini(7, trips.size()) - 1, -1, -1):
+			var colv := VBoxContainer.new()
+			colv.alignment = BoxContainer.ALIGNMENT_END
+			colv.custom_minimum_size.x = 22
+			var bar_ := Panel.new()
+			bar_.custom_minimum_size = Vector2(22, 8.0 + 62.0 * float(trips[i].net) / float(mx))
+			bar_.add_theme_stylebox_override("panel", Global.panel_box(GREEN, 6))
+			colv.add_child(bar_)
+			bars.add_child(colv)
+		for t in trips:
+			var tc := _white_card(null, 14)
+			var th := HBoxContainer.new()
+			tc.add_child(th)
+			var tv := VBoxContainer.new()
+			tv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			tv.add_theme_constant_override("separation", 0)
+			th.add_child(tv)
+			_dk(str(t.to), 12, true, tv)
+			_gr(str(t.from) + " · " + str(t.km) + " km", 9, tv)
+			lbl("+" + Global.rupiah(int(t.net)), 12, GREEN, true, th).horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	else:
+		var e := _white_card(null, 18)
+		_gr("Belum ada trip. Selesaikan orderan untuk melihat riwayat pendapatan.", 11, e)
+	_driver_nav("driver_income")
+
+func s_driver_account() -> void:
+	_drv_theme()
+	var a := Global.acc()
+	var c := _white_card(null, 22)
+	var h := HBoxContainer.new()
+	h.add_theme_constant_override("separation", 10)
+	c.add_child(h)
+	var av := AppIcon.new("avatar")
+	av.c1 = GREEN
+	av.c2 = Color.WHITE
+	av.text = str(a.driver)
+	av.custom_minimum_size = Vector2(52, 52)
+	h.add_child(av)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 0)
+	h.add_child(v)
+	_dk(str(a.driver), 17, true, v)
+	_gr("Mitra Gold  ·  4,9 ★", 11, v)
+	var bike_name := "Skuter matic"
+	var info := _white_card(null, 18)
+	for pair in [["Kendaraan", bike_name], ["Operator SIM", str(ph.sim)], ["Bahasa", str(ph.lang)], ["Komisi aplikasi", "8%"], ["Ponsel", str(ph.get("model", "-"))]]:
+		var r := HBoxContainer.new()
+		info.add_child(r)
+		_gr(pair[0], 11, r).size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_dk(pair[1], 11, true, r).horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_pill_btn("Matikan mode online" if a.driver_online else "Aktifkan mode online", func():
+		world.set_online(not a.driver_online)
+		go("driver_account", null, false), a.driver_online == false, c, 44)
+	_driver_nav("driver_account")
+
+func s_driver_done() -> void:
+	_drv_theme()
+	var a := Global.acc()
+	var t: Dictionary = a.get("last_trip", {})
+	if t.is_empty():
+		go("driver", null, false)
+		return
+	var hd := PanelContainer.new()
+	var hsb := Global.panel_box(Color("26221f"), 18)
+	hsb.shadow_size = 0
+	hd.add_theme_stylebox_override("panel", hsb)
+	content.add_child(hd)
+	var hv := VBoxContainer.new()
+	hv.add_theme_constant_override("separation", 0)
+	hd.add_child(hv)
+	lbl("Trip selesai", 20, Color.WHITE, true, hv).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var d := Time.get_datetime_dict_from_system()
+	lbl("%d %s %d, %02d:%02d" % [d.day, MONTHS[d.month - 1].substr(0, 3), d.year, d.hour, d.minute], 9, Color(1, 1, 1, 0.6), false, hv).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var pc := _white_card(null, 14)
+	var pr := HBoxContainer.new()
+	pc.add_child(pr)
+	_gr("Dibayar dengan", 10, pr).size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_dk("Tunai · " + Global.rupiah(int(t.gross)), 11, true, pr)
+	var rc := _white_card(null, 20)
+	_dk("Bagaimana penumpangnya?", 14, true, rc).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var sr := HBoxContainer.new()
+	sr.alignment = BoxContainer.ALIGNMENT_CENTER
+	sr.add_theme_constant_override("separation", 6)
+	rc.add_child(sr)
+	var stars: Array = []
+	var rate_lbl := _gr("Belum dinilai" if int(t.rated) == 0 else "Terima kasih atas penilaianmu", 10, rc)
+	rate_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	for i in 5:
+		var sb := Button.new()
+		sb.flat = true
+		sb.custom_minimum_size = Vector2(34, 34)
+		var si := AppIcon.new("star")
+		si.c1 = Color("ffc107") if i < int(t.rated) else Color("d8d8d8")
+		si.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		sb.add_child(si)
+		stars.append(si)
+		sb.pressed.connect(func():
+			t.rated = i + 1
+			for k in 5:
+				(stars[k] as AppIcon).c1 = Color("ffc107") if k <= i else Color("d8d8d8")
+				(stars[k] as AppIcon).queue_redraw()
+			rate_lbl.text = "Terima kasih atas penilaianmu")
+		sr.add_child(sb)
+	var dc := _white_card(null, 20)
+	var mh := HBoxContainer.new()
+	dc.add_child(mh)
+	_dk("Masuk ke Anda", 13, true, mh).size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_dk(Global.rupiah(int(t.net)), 18, true, mh)
+	_gr("RINCIAN", 9, dc)
+	for row in [["Biaya perjalanan", Global.rupiah(int(t.fare)), Color("1a1a1a")], ["Komisi Driver Online 8%", "- " + Global.rupiah(int(t.commission)), Color("d23a3a")], ["Tip penumpang", Global.rupiah(int(t.tip)), Color("1a1a1a")]]:
+		var rr := HBoxContainer.new()
+		dc.add_child(rr)
+		_gr(row[0], 10, rr).size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		lbl(row[1], 10, row[2], true, rr)
+	var inf := PanelContainer.new()
+	inf.add_theme_stylebox_override("panel", Global.panel_box(Color("e7f6ec"), 12))
+	content.add_child(inf)
+	lbl("Pendapatan %s sudah masuk ke saldo Anda. Jarak %s km dari %s." % [Global.rupiah(int(t.net)), str(t.km), str(t.from)], 10, Color("2d5a3d"), false, inf)
+	_pill_btn("Selesai & cari order lagi", func():
+		Global.save_all()
+		hist.clear()
+		go("driver", null, false), true, content, 48)
 
 # ---------- Instagram ----------
 func s_ig() -> void:

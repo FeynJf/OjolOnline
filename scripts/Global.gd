@@ -72,7 +72,7 @@ func register(u: String, p: String, driver: String) -> String:
 	if accounts.has(u): return "Username sudah dipakai"
 	accounts[u] = {
 		"pw": hash_pw(u, p), "driver": driver.strip_edges(), "money": START_MONEY,
-		"char": 0, "bike_color": "2e9e4f", "has_phone": false, "tickets": [],
+		"char": 0, "bike_color": "d3202a", "has_phone": false, "tickets": [],
 		"island": "Jawa", "pos": [], "earn": 0, "orders": 0, "driver_online": false,
 		"phone": {"setup": false, "lang": "Indonesia", "owner": "", "sim": "", "model": "",
 			"apps": ["store"], "posts": [], "mails": [], "chats": {}},

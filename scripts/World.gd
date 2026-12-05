@@ -13,10 +13,13 @@ const BTN_DEF := {
 	"jump": Vector2(0.89, 0.58), "interact": Vector2(0.60, 0.50),
 }
 const PHONES := [
-	{"name": "Ojolphone A1", "price": 1200000, "color": "3498db"},
-	{"name": "Ojolphone Pro", "price": 1900000, "color": "9b59b6"},
-	{"name": "Ojolphone Max", "price": 4500000, "color": "e67e22"},
+	{"name": "Ojolphone A1", "os": "android", "price": 1200000, "color": "3498db", "desc": "Android • layar punch-hole"},
+	{"name": "Ojolphone S", "os": "android", "price": 1700000, "color": "9b59b6", "desc": "Android flagship • widget"},
+	{"name": "Ojolphone i15", "os": "ios", "price": 1950000, "color": "2c2c34", "desc": "iPhone • Dynamic Island"},
+	{"name": "Ojolphone i Pro Max", "os": "ios", "price": 4500000, "color": "8a7f6b", "desc": "iPhone Pro • titanium"},
 ]
+const PLACES := ["Kedai Kopi Kayu Manis", "Palmeriam Residence", "RS Agung", "Gedung Prima", "Warung Bu Sri", "Toko Maju Jaya", "Stasiun Manggarai", "Pasar Minggu", "Apartemen Casa Grande", "Sekolah Harapan", "Kampus Nusantara", "Mall Kota Baru"]
+const STREETS := ["Jl. Melati", "Jl. Mawar", "Jl. Kenanga", "Jl. Merdeka", "Jl. Sudirman", "Jl. Diponegoro", "Jl. Anggrek", "Jl. Pahlawan", "Jl. Kemuning", "Jl. Cendana"]
 const GROUND := {
 	"Jawa": Color("5b9a47"), "Sumatra": Color("4a8a4e"), "Kalimantan": Color("3c7a44"), "Sulawesi": Color("689a48"),
 	"Bali": Color("78a847"), "Nusa Tenggara": Color("a89a55"), "Maluku": Color("46966a"), "Papua": Color("37774e"),
@@ -184,6 +187,8 @@ var order_timer := 8.0
 var marker_pick: Node3D = null
 var marker_dest: Node3D = null
 var pax_npc: Node3D = null
+var offer_bar: ProgressBar
+var offer_timer_lbl: Label
 
 func _ready() -> void:
 	a = Global.acc()
@@ -369,7 +374,7 @@ func _apply_mode() -> void:
 	bike_node.visible = on_bike
 	CharacterBuilder.pose(char_node, on_bike, 0.0, anim_t)
 	if on_bike:
-		char_node.position.z = 0.1
+		char_node.position.z = -0.22
 	if exhaust: exhaust.emitting = false
 
 func toggle_mode() -> void:
@@ -475,11 +480,11 @@ func _animate_player(delta: float) -> void:
 		var bob := sin(anim_t * 14.0) * 0.012 * clampf(sp / 10.0, 0, 1)
 		bike_node.position.y = bob
 		CharacterBuilder.pose(char_node, true, 0.0, anim_t)
-		char_node.position.z = 0.1
+		char_node.position.z = -0.22
 		char_node.position.y += bob
 		if passenger_node and is_instance_valid(passenger_node):
 			CharacterBuilder.pose(passenger_node, true, 0.0, anim_t + 1.0, true)
-			passenger_node.position.z = -0.46
+			passenger_node.position.z = -0.6
 		if exhaust: exhaust.emitting = sp > 1.0
 	else:
 		var swing := sin(anim_t * 9.0) * 0.8 * clampf(sp / 3.2, 0.0, 1.0)
@@ -1133,7 +1138,7 @@ func _open_store() -> void:
 	_row(b, "Kamu belum punya HP. Pilih salah satu:")
 	for p in PHONES:
 		var price: int = p.price
-		var btn := Global.make_btn("%s  —  %s" % [p.name, Global.rupiah(price)], func(): _buy_phone(p), 58, Color(p.color), 20)
+		var btn := Global.make_btn("%s  —  %s\n%s" % [p.name, Global.rupiah(price), p.desc], func(): _buy_phone(p), 70, Color(p.color), 18)
 		btn.disabled = int(a.money) < price
 		b.add_child(btn)
 
@@ -1145,6 +1150,7 @@ func _buy_phone(p: Dictionary) -> void:
 	a.has_phone = true
 	a.phone.model = p.name
 	a.phone.color = p.color
+	a.phone.os = p.os
 	Global.save_all()
 	close_popup()
 	_update_hud()
@@ -1190,10 +1196,12 @@ func _travel(t: Dictionary) -> void:
 func open_phone() -> void:
 	if not a.has_phone: return
 	phone_open = true
+	if offer_panel: offer_panel.visible = false
 	phone.open_phone()
 
 func on_phone_closed() -> void:
 	phone_open = false
+	if offer_panel and is_instance_valid(offer_panel): offer_panel.visible = true
 	_update_hud()
 
 # ---------------- order ojol: tawaran -> jemput -> antar ----------------
@@ -1215,20 +1223,25 @@ func _order_logic(delta: float) -> void:
 			_offer_order()
 	elif order_state == "offered":
 		order["ttl"] = float(order.ttl) - delta
+		if offer_bar and is_instance_valid(offer_bar):
+			offer_bar.value = float(order.ttl)
+			offer_timer_lbl.text = "%ds" % int(ceil(float(order.ttl)))
 		if float(order.ttl) <= 0:
 			_dismiss_offer()
 			order_timer = randf_range(5, 9)
 	elif order_state == "pickup":
 		var d := _flat(player.position, order.pickup)
-		order_title.text = "Jemput %s" % order.name
-		order_sub.text = "%d m ke titik jemput  •  %s" % [int(d), Global.rupiah(int(order.fare))]
+		var ins := nav_instruction()
+		order_title.text = "Jemput %s  •  %d m" % [order.name, int(d)]
+		order_sub.text = "%s  %d m" % [ins.text, ins.dist]
 		_point_arrow(order.pickup)
 		if d < 7.5 and cur_speed < 9.0:
 			_board_passenger()
 	elif order_state == "ride":
 		var d2 := _flat(player.position, order.dest)
-		order_title.text = "Antar %s" % order.name
-		order_sub.text = "%d m ke tujuan  •  %s" % [int(d2), Global.rupiah(int(order.fare))]
+		var ins2 := nav_instruction()
+		order_title.text = "Antar ke %s  •  %d m" % [order.dest_name, int(d2)]
+		order_sub.text = "%s  %d m" % [ins2.text, ins2.dist]
 		_point_arrow(order.dest)
 		if d2 < 9.0:
 			_finish_order()
@@ -1238,6 +1251,50 @@ func _point_arrow(target: Vector3) -> void:
 	var sx := rel.x * cos(yaw) - rel.z * sin(yaw)
 	var sy := rel.x * sin(yaw) + rel.z * cos(yaw)
 	nav_arrow.rotation = atan2(sx, -sy)
+
+func _road_name(coord: float) -> String:
+	return STREETS[absi(roundi(coord / CHUNK)) % STREETS.size()] + " No. " + str(1 + absi(roundi(coord)) % 40)
+
+func _snap_road(v: float) -> float:
+	return roundf(v / CHUNK - 0.5) * CHUNK + CHUNK * 0.5
+
+# rute sederhana mengikuti jalan (garis tengah chunk): titik-titik dunia
+func nav_route() -> Array:
+	var tgt: Vector3
+	if order_state == "pickup": tgt = order.pickup
+	elif order_state == "ride": tgt = order.dest
+	else: return []
+	var p := player.position
+	var xs := _snap_road(p.x)
+	var zs := _snap_road(p.z)
+	var tx := _snap_road(tgt.x)
+	var tz := _snap_road(tgt.z)
+	var pts: Array = []
+	if absf(p.x - xs) < absf(p.z - zs):
+		pts = [Vector3(p.x, 0, p.z), Vector3(xs, 0, p.z), Vector3(xs, 0, tz), Vector3(tx, 0, tz), Vector3(tgt.x, 0, tgt.z)]
+	else:
+		pts = [Vector3(p.x, 0, p.z), Vector3(p.x, 0, zs), Vector3(tx, 0, zs), Vector3(tx, 0, tz), Vector3(tgt.x, 0, tgt.z)]
+	var out: Array = [pts[0]]
+	for i in range(1, pts.size()):
+		if Vector2(out[-1].x - pts[i].x, out[-1].z - pts[i].z).length() > 1.0:
+			out.append(pts[i])
+	return out
+
+# teks petunjuk belok: {"dist": m, "text": "Belok kanan ke Jl. X"}
+func nav_instruction() -> Dictionary:
+	var r := nav_route()
+	if r.size() < 2:
+		return {"dist": 0, "text": "Tiba di tujuan"}
+	var d1: float = Vector2(r[1].x - r[0].x, r[1].z - r[0].z).length()
+	if r.size() == 2:
+		return {"dist": int(d1), "text": "Lurus ke tujuan"}
+	var f1 := Vector2(r[1].x - r[0].x, r[1].z - r[0].z).normalized()
+	var f2 := Vector2(r[2].x - r[1].x, r[2].z - r[1].z).normalized()
+	var cr := f1.x * f2.y - f1.y * f2.x
+	var street := _road_name(r[1].x if absf(f2.x) > 0.5 else r[1].z)
+	if absf(cr) < 0.3:
+		return {"dist": int(d1), "text": "Lurus terus"}
+	return {"dist": int(d1), "text": "Belok %s ke %s" % ["kanan" if cr > 0 else "kiri", street]}
 
 func _offer_order() -> void:
 	var ang := randf() * TAU
@@ -1251,16 +1308,32 @@ func _offer_order() -> void:
 	var dest := Vector3((floorf(dc.x / CHUNK) + 0.5) * CHUNK, 0, (floorf(dc.z / CHUNK) + 0.5) * CHUNK)
 	var dp := _flat(player.position, pick)
 	var dt := _flat(pick, dest)
+	var pl_a := randi() % PLACES.size()
+	var pl_b := (pl_a + 1 + randi() % (PLACES.size() - 1)) % PLACES.size()
 	order = {"pickup": pick, "dest": dest, "fare": 9000 + int(dt * 30.0 / 100.0) * 100 + int(dp * 5.0 / 100.0) * 100,
-		"name": NAMES[randi() % NAMES.size()], "ttl": 20.0}
+		"name": NAMES[randi() % NAMES.size()], "ttl": 20.0, "dp": dp, "dt": dt,
+		"pick_name": PLACES[pl_a], "pick_addr": _road_name(pick_c.z),
+		"dest_name": PLACES[pl_b], "dest_addr": _road_name(dest.x),
+		"rating": 4.0 + float(randi() % 10) / 10.0, "trips": 40 + randi() % 400}
 	order_state = "offered"
 	offer_panel = PanelContainer.new()
 	offer_panel.add_theme_stylebox_override("panel", Global.glass(Color(0.04, 0.2, 0.12, 0.96), 24))
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 6)
 	offer_panel.add_child(v)
-	_lbl(v, "ORDERAN BARU  •  %s" % order.name, 22, Color.WHITE, true)
-	_lbl(v, "Jemput %d m   |   Antar %d m   |   %s" % [int(dp), int(dt), Global.rupiah(int(order.fare))], 16, Color(1, 1, 1, 0.85))
+	var hh := HBoxContainer.new()
+	v.add_child(hh)
+	var ol := _lbl(hh, "ORDER MASUK", 13, Color(0.7, 1, 0.8), true)
+	ol.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	offer_timer_lbl = _lbl(hh, "20s", 14, Color("ff7a7a"), true)
+	offer_bar = ProgressBar.new()
+	offer_bar.max_value = 20.0
+	offer_bar.value = 20.0
+	offer_bar.show_percentage = false
+	offer_bar.custom_minimum_size.y = 6
+	v.add_child(offer_bar)
+	_lbl(v, Global.rupiah(int(order.fare)), 26, Color.WHITE, true)
+	_lbl(v, "%s  •  %.1f km  •  Jemput %d m" % [order.dest_name, (dt + dp) / 1000.0, int(dp)], 13, Color(1, 1, 1, 0.8))
 	var h := HBoxContainer.new()
 	h.add_theme_constant_override("separation", 10)
 	v.add_child(h)
@@ -1273,7 +1346,8 @@ func _offer_order() -> void:
 	rej_b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	h.add_child(rej_b)
 	hud.add_child(offer_panel)
-	Global.place(offer_panel, "tc", 470, 100, 0, 96)
+	offer_panel.visible = not phone_open
+	Global.place(offer_panel, "tc", 430, 150, 0, 96)
 	Global.pop_in(offer_panel, 0.0, Vector2(0, -30))
 
 func _dismiss_offer() -> void:
@@ -1367,16 +1441,24 @@ func _cancel_order() -> void:
 func _finish_order() -> void:
 	var fare: int = order.fare
 	var tip := 0 if randf() < 0.5 else (int(randf_range(1, 5)) * 1000)
-	fare += tip
-	a.money = int(a.money) + fare
-	a.earn = int(a.earn) + fare
+	var gross := fare + tip
+	var commission := int(gross * 0.08)
+	var net := gross - commission
+	a.money = int(a.money) + net
+	a.earn = int(a.earn) + net
 	a.orders = int(a.orders) + 1
-	a.phone.mails.push_front({"f": "Driver Online", "s": "Pendapatan " + Global.rupiah(fare),
-		"b": "Terima kasih, %s! Orderan dengan penumpang %s selesai. Pendapatan %s%s sudah masuk ke saldo." % [a.driver, order.name, Global.rupiah(fare), (" (termasuk tip)" if tip > 0 else "")]})
+	var trip := {"name": order.name, "gross": gross, "fare": fare, "tip": tip, "commission": commission, "net": net,
+		"from": order.pick_name, "to": order.dest_name, "km": snappedf((float(order.dt) + float(order.dp)) / 1000.0, 0.1), "rated": 0}
+	a.last_trip = trip
+	if not a.has("trips"): a.trips = []
+	a.trips.push_front(trip)
+	if a.trips.size() > 20: a.trips.resize(20)
+	a.phone.mails.push_front({"f": "Driver Online", "s": "Pendapatan " + Global.rupiah(net),
+		"b": "Terima kasih, %s! Orderan dengan penumpang %s selesai. Pendapatan bersih %s sudah masuk ke saldo (komisi 8%% %s)." % [a.driver, order.name, Global.rupiah(net), Global.rupiah(commission)]})
 	_clear_order_nodes()
 	order_state = "none"
 	order_timer = randf_range(6, 10)
-	Global.toast("Orderan selesai! +" + Global.rupiah(fare))
+	Global.toast("Trip selesai! +" + Global.rupiah(net) + "  (buka HP > Driver Online)")
 	Global.save_all()
 	_update_hud()
 
